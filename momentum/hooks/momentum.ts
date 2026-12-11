@@ -455,6 +455,18 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
   const lightFoot = hex(h, s * 0.55, 88)
   const darkTop = hex(h, s * 0.3, 5)
   const darkFoot = hex(h, s * 0.45, 11)
+  // Gone cold, the scene holds still: a moving scene costs about half a CPU core while it shows, a still one nothing.
+  const motion =
+    mood === 'cold'
+      ? []
+      : [
+          '.p{animation-name:rise;animation-timing-function:linear;animation-iteration-count:infinite}',
+          '@keyframes rise{0%{transform:translateY(0);opacity:0}12%{opacity:0.85}100%{transform:translateY(-1100px);opacity:0}}',
+          `.g{animation:breathe ${pace.breathe}s ease-in-out infinite alternate}`,
+          '@keyframes breathe{from{opacity:0.6}to{opacity:1}}',
+          '.t{animation-name:twinkle;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}',
+          '@keyframes twinkle{from{opacity:0.15}to{opacity:0.8}}',
+        ]
 
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">',
@@ -466,12 +478,7 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
     '<style>',
     `.top{stop-color:${lightTop}}.foot{stop-color:${lightFoot}}`,
     `@media (prefers-color-scheme: dark){.top{stop-color:${darkTop}}.foot{stop-color:${darkFoot}}}`,
-    '.p{animation-name:rise;animation-timing-function:linear;animation-iteration-count:infinite}',
-    '@keyframes rise{0%{transform:translateY(0);opacity:0}12%{opacity:0.85}100%{transform:translateY(-1100px);opacity:0}}',
-    `.g{animation:breathe ${pace.breathe}s ease-in-out infinite alternate}`,
-    '@keyframes breathe{from{opacity:0.6}to{opacity:1}}',
-    '.t{animation-name:twinkle;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}',
-    '@keyframes twinkle{from{opacity:0.15}to{opacity:0.8}}',
+    ...motion,
     added.style,
     '</style>',
     '<rect width="1600" height="1000" fill="url(#sky)"/>',

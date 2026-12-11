@@ -24,13 +24,32 @@ const isHidden = atom({ plugin: 'momentum', key: 'isHidden' } as const, false)
 
 /** What the last scan learned about each transcript, kept across sessions. */
 type FileCache = { off: number; mtime: number; ts: number[] }
-type Cache = { v: 1; files: Record<string, FileCache> }
+type Cache = { v: 1; files: Record<string, FileCache>; sweptAt?: number }
 
 const CACHE_KEY = 'transcripts-v1'
+/** When a session last scanned for all of them, so the others read its result instead of scanning too. */
+const LEASE_KEY = 'scan-lease-v1'
 const CHUNK = 2 * 1024 * 1024
 const SCAN_EVERY = 60_000
+/** A scan this recent, by any session, is fresh enough to share. */
+const SHARE_FOR = 50_000
+/** Between full sweeps only folders that changed today or hold today's transcripts are listed. */
+const SWEEP_EVERY = 10 * 60_000
 
 const encoder = new TextEncoder()
+
+/** Today's message times per transcript, from a cache any session wrote. */
+function activityOf(files: Record<string, FileCache>, dayStart: number): Activity {
+  const activity: Activity = {}
+  for (const [path, file] of Object.entries(files)) {
+    const ts = file.ts.filter(t => t >= dayStart)
+    if (ts.length > 0 || file.mtime >= dayStart) {
+      activity[path] = ts
+    }
+  }
+
+  return activity
+}
 
 function startOfToday(now: number): number {
   const day = new Date(now)
@@ -122,29 +141,58 @@ export const register: Register = on => {
   let applied = ''
   let lastReason = ''
   let previous: Snapshot | null = null
-  let rescan: (() => Promise<void>) | null = null
+  let rescan: ((isForced?: boolean) => Promise<void>) | null = null
 
   on('session.start', async ($, e, next) => {
+    /** The shared cache as it stands in the store, which other sessions write too. */
     async function loadCache(): Promise<Cache> {
-      if (cache !== null) {
-        return cache
-      }
       const stored = (await $.store.get(CACHE_KEY)) as Cache | undefined
-      cache = stored?.v === 1 ? stored : { v: 1, files: {} }
+      if (stored?.v === 1) {
+        cache = stored
+      }
 
-      return cache
+      return cache ?? { v: 1, files: {} }
     }
 
-    /** Reads what each transcript touched today has gained since the last look. */
-    async function collect(now: number): Promise<Activity> {
-      const known = await loadCache()
+    /**
+     * Reads what each transcript touched today has gained since the last look. Unless forced,
+     * a scan another session made in the last minute is shared rather than repeated.
+     */
+    async function collect(now: number, isForced: boolean): Promise<Activity> {
       const dayStart = startOfToday(now)
+
+      let isShared = false
+      try {
+        if (isForced) {
+          await $.store.set(LEASE_KEY, now)
+        } else {
+          const lease = await $.store.get(LEASE_KEY, { isVersioned: true })
+          const at = typeof lease.value === 'number' ? lease.value : 0
+          const isFresh = now - at < SHARE_FOR
+          isShared = isFresh || !(await $.store.set(LEASE_KEY, now, { ifVersion: lease.version })).isSet
+        }
+      } catch {
+        // The store's lock was busy: scan anyway.
+      }
+
+      if (isShared) {
+        return activityOf((await loadCache()).files, dayStart)
+      }
+
+      const known = await loadCache()
       const home = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude`
       const root = `${home}/projects`
       const fresh: Record<string, FileCache> = {}
-      let isChanged = false
+      const isSweep = known.sweptAt === undefined || known.sweptAt < dayStart || now - known.sweptAt >= SWEEP_EVERY
+      let isChanged = isSweep
 
-      let projects: { name: string; kind: string }[] = []
+      // Folders holding a transcript touched today; a new transcript changes its folder's time.
+      const hot = new Set<string>()
+      for (const path of Object.keys(known.files)) {
+        hot.add(path.slice(root.length + 1, path.lastIndexOf('/')))
+      }
+
+      let projects: { name: string; kind: string; mtimeMs: number }[] = []
       try {
         projects = await $.fs.list(root)
       } catch (error) {
@@ -153,7 +201,7 @@ export const register: Register = on => {
       }
 
       for (const project of projects) {
-        if (project.kind !== 'dir') {
+        if (project.kind !== 'dir' || (!isSweep && project.mtimeMs < dayStart && !hot.has(project.name))) {
           continue
         }
         let entries: { name: string; kind: string; size: number; mtimeMs: number }[] = []
@@ -207,16 +255,29 @@ export const register: Register = on => {
       }
 
       if (isChanged || Object.keys(fresh).length !== Object.keys(known.files).length) {
-        cache = { v: 1, files: fresh }
-        await $.store.set(CACHE_KEY, cache)
+        // Another session may have saved since this scan began: keep whichever copy of each
+        // transcript read further, and write only if nobody saved in between.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const held = await $.store.get(CACHE_KEY, { isVersioned: true })
+          const latest = (held.value as Cache | undefined)?.v === 1 ? (held.value as Cache) : undefined
+          const files = { ...fresh }
+          for (const [path, file] of Object.entries(latest?.files ?? {})) {
+            const mine = files[path]
+            if (file.mtime >= dayStart && (mine === undefined || file.off > mine.off)) {
+              files[path] = file
+            }
+          }
+          const sweptAt = Math.max(isSweep ? now : (known.sweptAt ?? 0), latest?.sweptAt ?? 0)
+          cache = { v: 1, files, sweptAt }
+          if ((await $.store.set(CACHE_KEY, cache, { ifVersion: held.version })).isSet) {
+            break
+          }
+        }
+
+        return activityOf(cache?.files ?? fresh, dayStart)
       }
 
-      const activity: Activity = {}
-      for (const [path, file] of Object.entries(fresh)) {
-        activity[path] = file.ts
-      }
-
-      return activity
+      return activityOf(fresh, dayStart)
     }
 
     function celebrate(now: Snapshot, was: Snapshot): void {
@@ -291,14 +352,14 @@ export const register: Register = on => {
       }
     }
 
-    async function scan(): Promise<void> {
+    async function scan(isForced = false): Promise<void> {
       if (isScanning) {
         return
       }
       isScanning = true
       try {
         const at = await $.clock.now()
-        const now = score(await collect(at), at)
+        const now = score(await collect(at, isForced), at)
         await update($, snapshot, () => now)
         $.ui.status(headline(now))
         await applyLook(now)
@@ -335,7 +396,7 @@ export const register: Register = on => {
     const result = await next(e)
     // The transcript gets the message a moment later.
     $.clock.after(4000, () => {
-      void rescan?.()
+      void rescan?.(true)
     })
 
     return result
@@ -343,7 +404,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'momentum' }, async $ => {
     await update($, isHidden, () => false)
-    await rescan?.()
+    await rescan?.(true)
     const now = await read($, snapshot)
 
     if (now === null) {

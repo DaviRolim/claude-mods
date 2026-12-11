@@ -9,10 +9,12 @@ A theme that makes you want to keep going. It reads today's activity across ever
 - **XP**: 10 per message, 25 per session, 60 per deep session (8+ messages), 5 per combo (messages under 5 minutes apart).
 - **14 levels**, each with its own colors and a backdrop of rising embers: 🕯️ Pilot Light, ✨ Spark, 🌱 Kindling, 🔥 Flame, ☄️ Blaze, 🌋 Inferno, 💫 Starfire, 🌟 Supernova, then the cosmic ones, each with a scene of its own: 🔷 Pulsar (rings pulsing from the corners), 🌌 Nebula (drifting clouds), ⚪ Quasar (beams of light), 🌀 Galaxy (turning spirals), 🕳️ Event Horizon (a ringed black hole) and 💥 Big Bang (every color at once).
 - XP only grows through the day and starts over at midnight. Going idle never takes XP away; it only cools the look.
-- **Mood**: ⚡ On a roll (lots of messages, or several sessions busy at once) brightens and speeds things up. After 15 idle minutes the colors cool; after 30 the look slips a level each half hour. One message relights it.
+- **Mood**: ⚡ On a roll (lots of messages, or several sessions busy at once) brightens and speeds things up. After 15 idle minutes the colors cool; after 30 the look slips a level each half hour and the backdrop holds still, so it costs nothing while you're away. One message relights it.
 - A progress bar above the prompt, toasts for level-ups and milestones, and `/momentum` for today's stats.
 
 Colors and the backdrop draw in the desktop and mobile apps; the terminal gets the progress bar and status line.
+
+With several sessions open, one of them scans the transcripts each minute and the others share its result. Between full sweeps every 10 minutes, it only looks in folders that changed today.
 
 ### Install
 
@@ -42,7 +44,7 @@ A dark theme set in a city of ash and mist at night:
 - **Sound** (press the speaker in the session's title bar): low wind, the mist breathing, ash ticking on roofs and distant tones, plus soft bells when you send a message and when a reply is done.
 - **It keeps the look**: while it is on, another mod's theme (such as momentum's) can't replace the mists. `/mistborn off` lets other themes through again, `/mistborn on` brings the night back, and `/mistborn status` says which.
 
-The backdrop, colors, message styles and sound show in the desktop and mobile apps; the terminal draws none of them. With reduced motion turned on, the scene holds still.
+The backdrop, colors, message styles and sound show in the desktop and mobile apps; the terminal draws none of them. With reduced motion turned on, the scene holds still. It also holds still in a session with no message or tool call for 15 minutes, since a moving backdrop costs about half a CPU core while it shows; your next message sets the mists moving again.
 
 ### Install
 

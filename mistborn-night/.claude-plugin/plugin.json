@@ -1,1 +1,6 @@
-{ "name": "mistborn-night", "version": "0.1.0", "description": "Luthadel at night: drifting mists, falling ash and faint Allomantic lines." }
+{
+  "name": "mistborn-night",
+  "version": "0.2.0",
+  "description": "Luthadel at night: drifting mists, falling ash and faint Allomantic lines.",
+  "types": "./types/index.d.ts"
+}

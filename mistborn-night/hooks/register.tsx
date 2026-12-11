@@ -1,3 +1,4 @@
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
 import { makeColors } from './make-colors.js'
@@ -203,9 +204,15 @@ const STYLE = `
 .haze{animation:breathe 24s ease-in-out infinite alternate}
 `
 
-const SCENE =
+// Held still: the resting look of each moving part, for a session left idle.
+const STILL_STYLE = `
+.wisp{fill:none;stroke:#c8d2de;stroke-linecap:round;stroke-dasharray:260 420}
+.breathe,.breathe2,.haze{opacity:0.75}
+`
+
+const scene = (style: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">` +
-  `<style>${STYLE}</style>` +
+  `<style>${style}</style>` +
   `<defs>` +
   `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#04060a"/><stop offset="0.55" stop-color="#0b111a"/><stop offset="1" stop-color="#1a2331"/></linearGradient>` +
   `<radialGradient id="glow"><stop offset="0" stop-color="#a9b9cc" stop-opacity="0.22"/><stop offset="1" stop-color="#a9b9cc" stop-opacity="0"/></radialGradient>` +
@@ -240,6 +247,9 @@ const SCENE =
   `<g class="breathe"><g class="bob2"><g class="drift3">${mistTile(53, 1, 6, 760, 1020, 380, 680, 0.45, 0.85, 'mistA')}</g></g></g>` +
   wisp(WISP2, 'w3', 120, 0.09) +
   `</svg>`
+
+const SCENE = scene(STYLE)
+const SCENE_STILL = scene(STILL_STYLE)
 
 // ---------- the look ----------
 
@@ -306,6 +316,20 @@ const SCENE_NAME = 'mists'
 // While on, Mistborn Night keeps the look: another mod's theme.set is answered without reaching the app.
 let holding = true
 
+// A session left idle holds the scene still: a moving backdrop costs about half a CPU core while it shows, a still one nothing.
+const IDLE_AFTER = 15 * 60_000
+const isStill = atom({ plugin: 'mistborn-night', key: 'isStill' } as const, false)
+let lastActiveAt = 0
+let still = false
+
+async function wake($: EngineInterface): Promise<void> {
+  lastActiveAt = await $.clock.now()
+  if (still) {
+    still = false
+    await update($, isStill, () => false)
+  }
+}
+
 async function apply($: EngineInterface): Promise<void> {
   let set
   try {
@@ -333,6 +357,27 @@ export const register: Register = on => {
     await $.command.register({ name: 'mistborn', description: 'Mistborn Night: on, off or status' })
     await apply($)
 
+    still = false
+    await update($, isStill, () => false)
+    lastActiveAt = await $.clock.now()
+    $.clock.every(60_000, async () => {
+      if (!still && (await $.clock.now()) - lastActiveAt >= IDLE_AFTER) {
+        still = true
+        await update($, isStill, () => true)
+      }
+    })
+
+    return next(e)
+  })
+
+  // A message or a tool call sets the mists moving again.
+  on('prompt.submit', async ($, e, next) => {
+    await wake($)
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    await wake($)
     return next(e)
   })
 
@@ -358,14 +403,16 @@ export const register: Register = on => {
       await apply($)
       return { text: 'The mists roll in. Mistborn Night holds the theme in this session.' }
     }
-    return { text: `Mistborn Night is ${holding ? 'on: it holds the theme' : 'off: other themes may set the look'}. Use /mistborn on or /mistborn off.` }
+    const motion = still ? ' The scene is held still until your next message.' : ''
+    return { text: `Mistborn Night is ${holding ? 'on: it holds the theme' : 'off: other themes may set the look'}.${motion} Use /mistborn on or /mistborn off.` }
   })
 
-  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
+  on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.scene !== SCENE_NAME) {
       return next(e)
     }
     const { Svg } = $.ui.resolve(e)
-    return <Svg source={SCENE} alt="Luthadel at night: mists drifting over dark rooftops and palace spires, ash falling, a cloaked figure crouched on a tower" isInteractive />
+    const source = (await read($, isStill)) ? SCENE_STILL : SCENE
+    return <Svg source={source} alt="Luthadel at night: mists drifting over dark rooftops and palace spires, ash falling, a cloaked figure crouched on a tower" isInteractive />
   })
 }

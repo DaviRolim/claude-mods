@@ -1,6 +1,6 @@
 {
   "name": "momentum",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A theme that levels up with your Claude activity today and cools down when you go idle.",
   "types": "./types/index.d.ts"
 }

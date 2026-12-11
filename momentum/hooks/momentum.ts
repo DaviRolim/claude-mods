@@ -51,7 +51,8 @@ export function tierOf(index: number): Tier {
 /** Each session's human messages sent today, as epoch milliseconds. */
 export type Activity = Record<string, readonly number[]>
 
-export function score(activity: Activity, now: number): Snapshot {
+/** `bonusXp`: what today's wins and badges earned on top of the messages. */
+export function score(activity: Activity, now: number, bonusXp = 0): Snapshot {
   const perSession = Object.values(activity).filter(list => list.length > 0)
   const all = perSession.flat().sort((a, b) => a - b)
   const messages = all.length
@@ -82,7 +83,7 @@ export function score(activity: Activity, now: number): Snapshot {
     }
   }
 
-  const xp = messages * 10 + sessions * 25 + deepSessions * 60 + combos * 5
+  const xp = messages * 10 + sessions * 25 + deepSessions * 60 + combos * 5 + bonusXp
   const tier = tierAt(xp)
   const idle = lastAt === null ? Infinity : now - lastAt
 

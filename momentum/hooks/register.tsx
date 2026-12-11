@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, ThemeColors } from 'claude-code'
+import type { EngineInterface, Register, ThemeColors } from 'claude-code'
 
-import type { Mood, Snapshot } from '../types'
+import type { Mood, Snapshot, Wins } from '../types'
 import { makeColors } from './make-colors.js'
 import {
   bar,
@@ -18,9 +18,12 @@ import {
   TIERS,
 } from './momentum'
 import type { Activity } from './momentum'
+import { addWins, emptyWins, FIX_WITHIN, isAhead, outcomeOf, winCount, winLines, winsOfDay, winToast } from './wins'
+import type { Added, BashRecord, Win } from './wins'
 
 const snapshot = atom({ plugin: 'momentum', key: 'snapshot' } as const, null, { shape: 'snap-1' })
 const isHidden = atom({ plugin: 'momentum', key: 'isHidden' } as const, false)
+const winsToday = atom({ plugin: 'momentum', key: 'wins' } as const, null as Wins | null)
 
 /** What the last scan learned about each transcript, kept across sessions. */
 type FileCache = { off: number; mtime: number; ts: number[] }
@@ -35,6 +38,8 @@ const SCAN_EVERY = 60_000
 const SHARE_FOR = 50_000
 /** Between full sweeps only folders that changed today or hold today's transcripts are listed. */
 const SWEEP_EVERY = 10 * 60_000
+/** Today's wins, shared by every session. */
+const WINS_KEY = 'wins-v1'
 
 const encoder = new TextEncoder()
 
@@ -133,15 +138,46 @@ function sceneFor(name: string): string | null {
   return svg
 }
 
+/** Today's wins as the store holds them. */
+async function loadWins($: EngineInterface, now: number): Promise<Wins> {
+  const day = startOfToday(now)
+
+  return winsOfDay(await $.store.get(WINS_KEY), day) ?? emptyWins(day)
+}
+
+/** Adds wins to today's record, merging with any other session's save. Null when the store stayed busy. */
+async function saveWins($: EngineInterface, list: readonly Win[], now: number): Promise<Added | null> {
+  const day = startOfToday(now)
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const held = await $.store.get(WINS_KEY, { isVersioned: true })
+    const added = addWins(winsOfDay(held.value, day) ?? emptyWins(day), list, now)
+    if ((await $.store.set(WINS_KEY, added.wins, { ifVersion: held.version })).isSet) {
+      return added
+    }
+  }
+
+  return null
+}
+
+type Toast = { text: string; timeoutMs: number }
+
 const MILESTONES = [10, 25, 50, 100, 150, 200, 300]
 
 export const register: Register = on => {
   let cache: Cache | null = null
   let isScanning = false
+  let lastActivity: Activity | null = null
   let applied = ''
   let lastReason = ''
   let previous: Snapshot | null = null
   let rescan: ((isForced?: boolean) => Promise<void>) | null = null
+  /** Redraws from the last scan with new wins, without scanning again. */
+  let rewin: ((wins: Wins, lead: Toast | null) => Promise<void>) | null = null
+  /** When a test run in this session last failed, so the next pass counts as a fix. */
+  let redAt: number | null = null
+  /** The fullest record of today's wins this session has drawn, so a scan that read the store before a save can't draw less. */
+  let newest: Wins | null = null
 
   on('session.start', async ($, e, next) => {
     /** The shared cache as it stands in the store, which other sessions write too. */
@@ -280,47 +316,51 @@ export const register: Register = on => {
       return activityOf(fresh, dayStart)
     }
 
-    function celebrate(now: Snapshot, was: Snapshot): void {
+    /** What changed since the last look worth a toast, if anything. */
+    function celebration(now: Snapshot, was: Snapshot): Toast | null {
       const tier = tierOf(now.tier)
 
       if (now.tier > was.tier) {
         const { next: ahead } = progress(now)
-        $.ui.toast(
-          `${tier.icon} Level up! You reached ${tier.name}.${ahead === null ? " Top of the sky." : ` Next: ${ahead.name} at ${ahead.xp} XP.`}`,
-          { timeoutMs: 9000 },
-        )
 
-        return
+        return {
+          text: `${tier.icon} Level up! You reached ${tier.name}.${ahead === null ? ' Top of the sky.' : ` Next: ${ahead.name} at ${ahead.xp} XP.`}`,
+          timeoutMs: 9000,
+        }
       }
 
       for (const mark of MILESTONES) {
         if (was.messages < mark && now.messages >= mark) {
-          $.ui.toast(`💬 ${mark} messages today. Keep it going!`, { timeoutMs: 6000 })
-
-          return
+          return { text: `💬 ${mark} messages today. Keep it going!`, timeoutMs: 6000 }
         }
       }
 
       if (now.mood === was.mood) {
-        return
+        return null
       }
       if (now.mood === 'roll') {
-        $.ui.toast(
-          now.activeSessions >= 2
-            ? `⚡ On a roll! ${now.activeSessions} sessions humming at once.`
-            : `⚡ On a roll! ${now.recent} messages in the last 20 minutes.`,
-          { timeoutMs: 6000 },
-        )
-      } else if (now.mood === 'cooling' && (was.mood === 'active' || was.mood === 'roll')) {
-        $.ui.toast(`🌡 Your ${tier.name} is cooling. Send a message to keep it lit.`, { timeoutMs: 8000 })
-      } else if (now.mood === 'cold' && was.mood === 'cooling') {
-        $.ui.toast(
-          `🧊 Gone cold: the theme slipped to ${tierOf(now.visualTier).name}. One message relights ${tier.name}.`,
-          { timeoutMs: 8000 },
-        )
-      } else if ((was.mood === 'cold' || was.mood === 'cooling') && now.mood === "active") {
-        $.ui.toast(`${tier.icon} Relit! Back to ${tier.name}.`, { timeoutMs: 6000 })
+        return {
+          text:
+            now.activeSessions >= 2
+              ? `⚡ On a roll! ${now.activeSessions} sessions humming at once.`
+              : `⚡ On a roll! ${now.recent} messages in the last 20 minutes.`,
+          timeoutMs: 6000,
+        }
       }
+      if (now.mood === 'cooling' && (was.mood === 'active' || was.mood === 'roll')) {
+        return { text: `🌡 Your ${tier.name} is cooling. Send a message to keep it lit.`, timeoutMs: 8000 }
+      }
+      if (now.mood === 'cold' && was.mood === 'cooling') {
+        return {
+          text: `🧊 Gone cold: the theme slipped to ${tierOf(now.visualTier).name}. One message relights ${tier.name}.`,
+          timeoutMs: 8000,
+        }
+      }
+      if ((was.mood === 'cold' || was.mood === 'cooling') && now.mood === 'active') {
+        return { text: `${tier.icon} Relit! Back to ${tier.name}.`, timeoutMs: 6000 }
+      }
+
+      return null
     }
 
     async function applyLook(now: Snapshot): Promise<void> {
@@ -352,6 +392,28 @@ export const register: Register = on => {
       }
     }
 
+    /** Draws a new snapshot; `lead` is a win's toast, said together with any level up it brought. */
+    async function show(activity: Activity, at: number, stored: Wins, lead: Toast | null = null): Promise<void> {
+      const wins = newest !== null && isAhead(newest, stored) ? newest : stored
+      newest = wins
+      const now = score(activity, at, wins.xp)
+      const was = previous
+      previous = now
+      await update($, snapshot, () => now)
+      await update($, winsToday, () => wins)
+      $.ui.status(headline(now))
+      await applyLook(now)
+
+      const said = was === null ? null : celebration(now, was)
+      const toast =
+        lead === null || said === null
+          ? (lead ?? said)
+          : { text: `${lead.text} · ${said.text}`, timeoutMs: Math.max(lead.timeoutMs, said.timeoutMs) }
+      if (toast !== null) {
+        $.ui.toast(toast.text, { timeoutMs: toast.timeoutMs })
+      }
+    }
+
     async function scan(isForced = false): Promise<void> {
       if (isScanning) {
         return
@@ -359,21 +421,21 @@ export const register: Register = on => {
       isScanning = true
       try {
         const at = await $.clock.now()
-        const now = score(await collect(at, isForced), at)
-        await update($, snapshot, () => now)
-        $.ui.status(headline(now))
-        await applyLook(now)
-
-        if (previous !== null) {
-          celebrate(now, previous)
-        }
-        previous = now
+        lastActivity = await collect(at, isForced)
+        await show(lastActivity, at, await loadWins($, at))
       } finally {
         isScanning = false
       }
     }
 
     rescan = scan
+    rewin = async (wins, lead) => {
+      if (lastActivity !== null) {
+        await show(lastActivity, await $.clock.now(), wins, lead)
+      } else if (lead !== null) {
+        $.ui.toast(lead.text, { timeoutMs: lead.timeoutMs })
+      }
+    }
     await $.command.register({
       name: 'momentum',
       description: "Show today's momentum: level, XP, streak and sessions",
@@ -402,6 +464,40 @@ export const register: Register = on => {
     return result
   })
 
+  // Wins: commits, pushes, PRs and passing tests, read from each finished Bash call.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const ran = await next(e)
+
+    if (ran.deny !== undefined) {
+      return ran
+    }
+    try {
+      const at = await $.clock.now()
+      const { wins, isRed } = outcomeOf(e.command, ran.result as BashRecord | undefined, ran.isError === true)
+
+      if (isRed) {
+        redAt = at
+      } else if (wins.includes('green') && redAt !== null) {
+        if (at - redAt <= FIX_WITHIN) {
+          wins.push('fix')
+        }
+        redAt = null
+      }
+      if (wins.length > 0) {
+        const added = await saveWins($, wins, at)
+
+        if (added !== null) {
+          const text = winToast(added)
+          await rewin?.(added.wins, text === null ? null : { text, timeoutMs: added.badges.length > 0 ? 9000 : 5000 })
+        }
+      }
+    } catch (error) {
+      $.ui.log(`momentum: could not count a win: ${String(error)}`, { to: 'debug' })
+    }
+
+    return ran
+  })
+
   on('command.run', { command: 'momentum' }, async $ => {
     await update($, isHidden, () => false)
     await rescan?.(true)
@@ -414,13 +510,16 @@ export const register: Register = on => {
     const { next, into, span } = progress(now)
     const idle = minutesAgo(now)
     const streak = now.streakStart === null ? 0 : Math.round((now.at - now.streakStart) / 60_000)
+    const wins = await read($, winsToday)
     const lines = [
       `${tier.icon} ${tier.name} (level ${now.tier + 1} of ${TIERS.length}): ${now.xp} XP`,
       next === null ? 'Top level reached.' : `${bar(into / span, 20)} ${into}/${span} to ${next.icon} ${next.name}`,
       `${MOOD_LABEL[now.mood]}${idle === null ? '' : `, last message ${idle}m ago`}, heat ${now.heat}%`,
       `Today: ${now.messages} messages across ${now.sessions} sessions (${now.deepSessions} deep, longest ${now.longest} messages)`,
       streak > 0 ? `Current streak: ${streak} minutes` : 'No streak running. Send a message to start one.',
+      ...winLines(wins ?? emptyWins(0)),
       'XP: 10 a message, 25 a session, 60 a deep session (8+ messages), 5 a combo (messages under 5 minutes apart).',
+      'Wins: 20 a commit, 30 a push, 60 a PR opened, 80 a PR merged, 15 for passing tests (once per 10 minutes), 40 when failing tests pass again, 25 a badge.',
       'Idle 15 minutes and the colors cool; 30 and the theme slips a level each half hour until you are back.',
     ]
 
@@ -448,6 +547,7 @@ export const register: Register = on => {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
+    const wins = await read($, winsToday)
     const tier = tierOf(now.tier)
     const accent = paletteInputs(now.visualTier, now.mood).roles.accent
     const { next: ahead, into, span } = progress(now)
@@ -474,6 +574,11 @@ export const register: Register = on => {
         <Text dimColor>
           · 💬 {now.messages} · {now.sessions} sessions
         </Text>
+        {wins !== null && winCount(wins) > 0 ? (
+          <Text color={accent}>
+            · 🏆 {winCount(wins)}
+          </Text>
+        ) : null}
         <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />
       </Box>
     )

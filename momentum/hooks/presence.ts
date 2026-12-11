@@ -35,9 +35,40 @@ export function rowsOf(board: Board): Row[] {
     .sort((a, b) => RANK[a.status] - RANK[b.status] || a.since - b.since)
 }
 
-/** The other sessions blocked on a prompt; this one's prompt is already in front of you. */
-export function waitingCount(board: Board, me: string | null): number {
-  return Object.entries(board).filter(([id, p]) => id !== me && p.status === 'waiting').length
+/** The other sessions blocked on a prompt, longest wait first; this one's prompt is already in front of you. */
+export function blockedOthers(board: Board, me: string | null): Row[] {
+  return rowsOf(board).filter(row => row.id !== me && row.status === 'waiting')
+}
+
+/** A title short enough for one line beside the others. */
+export function clip(text: string, room = 48): string {
+  return text.length > room ? `${text.slice(0, room - 1)}…` : text
+}
+
+/** The band's line: the longest-waiting blocked session by name, and how many more. */
+export function alertLine(blocked: readonly Row[], at: number): string | null {
+  const first = blocked[0]
+  if (first === undefined) {
+    return null
+  }
+  const more = blocked.length > 1 ? ` (+${blocked.length - 1} more, /waiting)` : ''
+
+  return `🔴 ${clip(first.title)} · ${describe(first).text} · ${ago(at - first.since)}${more}`
+}
+
+/** What /waiting prints: every open session, blocked ones first. */
+export function boardText(board: Board, me: string | null, at: number): string {
+  const rows = rowsOf(board)
+  const blocked = rows.filter(row => row.status === 'waiting' && row.id !== me).length
+  const lines = rows.map(row => {
+    const { icon, text } = describe(row)
+    const prompt = row.lastPrompt === undefined ? '' : `\n   “${row.lastPrompt}”`
+
+    return `${icon} ${clip(row.title, 60)}${row.id === me ? ' (this session)' : ''}\n   ${text} · ${ago(at - row.since)}${prompt}`
+  })
+  const head = blocked === 0 ? 'No other session is waiting on you.' : `${blocked} other ${blocked === 1 ? 'session is' : 'sessions are'} waiting on you.`
+
+  return [head, '', ...lines].join('\n')
 }
 
 export function ago(ms: number): string {

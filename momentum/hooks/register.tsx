@@ -20,7 +20,7 @@ import {
   TIERS,
 } from './momentum'
 import type { Activity, Chime, Chimed } from './momentum'
-import { ago, describe, loadBoard, publish, readLabels, rowsOf, waitingCount } from './presence'
+import { alertLine, blockedOthers, boardText, clip, describe, loadBoard, publish, readLabels } from './presence'
 import type { Board } from './presence'
 import { addWins, emptyWins, FIX_WITHIN, isAhead, outcomeOf, winCount, winLines, winsOfDay, winToast } from './wins'
 import type { Added, BashRecord, Win } from './wins'
@@ -206,7 +206,6 @@ type Toast = { text: string; timeoutMs: number; chime?: Chime }
 
 const MILESTONES = [10, 25, 50, 100, 150, 200, 300]
 
-const WAITING_PANE = 'waiting'
 /** How often each session re-reads the board, and says it is alive. */
 const BOARD_EVERY = 15_000
 const HEARTBEAT_EVERY = 60_000
@@ -216,6 +215,8 @@ let mine: Presence | null = null
 let myId: string | null = null
 let transcript = ''
 let boardShown = ''
+/** The blocked sessions this one has already told you about; null until the first read. */
+let blockedSeen: Set<string> | null = null
 
 /** Shows the board, redrawing only when it changed or a minute went by (for its "3m" times). */
 async function showBoard($: EngineInterface, sessions: Board, at: number): Promise<void> {
@@ -224,6 +225,19 @@ async function showBoard($: EngineInterface, sessions: Board, at: number): Promi
     return
   }
   boardShown = shown
+
+  // A session newly blocked on you gets one toast here; the ones blocked before this session looked don't.
+  const blocked = blockedOthers(sessions, myId)
+  const marks = new Set(blocked.map(row => `${row.id}:${row.since}`))
+  if (blockedSeen !== null) {
+    const fresh = blocked.filter(row => !blockedSeen!.has(`${row.id}:${row.since}`))
+    const first = fresh[0]
+    if (first !== undefined) {
+      const others = fresh.length > 1 ? ` (and ${fresh.length - 1} more)` : ''
+      $.ui.toast(`🔴 ${clip(first.title)}: ${describe(first).text}${others}. It's waiting on you.`, { timeoutMs: 8000 })
+    }
+  }
+  blockedSeen = marks
   await update($, board, () => ({ sessions, me: myId, at }))
 }
 
@@ -624,52 +638,11 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'waiting' }, async $ => {
-    const { isPlaced } = await $.ui.open({ id: WAITING_PANE, title: 'Waiting on you' })
-
-    return { text: isPlaced ? 'Opened the waiting pane.' : 'The waiting pane is open, but nothing here draws panes.' }
-  })
-
-  on('ui.render', { component: 'Pane', requestId: WAITING_PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const at = await $.clock.now()
+    await showBoard($, await loadBoard($, at), at)
     const view = await read($, board)
-    const rows = rowsOf(view?.sessions ?? {})
-    const at = view?.at ?? 0
-    const blocked = rows.filter(row => row.status === 'waiting').length
 
-    if (e.props.placement === 'widget') {
-      return <Text bold={blocked > 0}>{blocked > 0 ? `🔴 ${blocked} waiting on you` : '✓ nothing waiting'}</Text>
-    }
-
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text dimColor>
-          {blocked === 0 ? 'Nothing is blocked on you.' : `${blocked} ${blocked === 1 ? 'session is' : 'sessions are'} blocked on you.`}{' '}
-          Updated every 15 seconds.
-        </Text>
-        {rows.map(row => {
-          const { icon, text } = describe(row)
-          const isMe = row.id === view?.me
-
-          return (
-            <Box key={row.id} flexDirection="column">
-              <Text bold={row.status === 'waiting'} dimColor={row.status === 'busy'}>
-                {icon} {row.title}
-                {isMe ? ' (this session)' : ''}
-              </Text>
-              <Text dimColor>
-                {'   '}
-                {text} · {ago(at - row.since)} · {row.folder}
-              </Text>
-              {row.lastPrompt === undefined ? null : (
-                <Text dimColor>
-                  {'   '}“{row.lastPrompt}”
-                </Text>
-              )}
-            </Box>
-          )
-        })}
-      </Box>
-    )
+    return { text: boardText(view?.sessions ?? {}, view?.me ?? myId, at) }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -787,7 +760,7 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const wins = await read($, winsToday)
     const view = await read($, board)
-    const blocked = view === null ? 0 : waitingCount(view.sessions, view.me)
+    const alert = view === null ? null : alertLine(blockedOthers(view.sessions, view.me), view.at)
     const tier = tierOf(now.tier)
     const accent = paletteInputs(now.visualTier, now.mood).roles.accent
     const { next: ahead, into, span } = progress(now)
@@ -797,7 +770,7 @@ export const register: Register = on => {
         ? `${MOOD_LABEL[now.mood]} ${idle ?? 0}m`
         : MOOD_LABEL[now.mood]
 
-    return (
+    const row = (
       <Box flexDirection="row" gap={1}>
         <Text color={accent} bold>
           {tier.icon} {tier.name}
@@ -819,12 +792,17 @@ export const register: Register = on => {
             · 🏆 {winCount(wins)}
           </Text>
         ) : null}
-        {blocked > 0 ? (
-          <Text color={accent} bold>
-            · 🔴 {blocked} waiting (/waiting)
-          </Text>
-        ) : null}
         <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />
+      </Box>
+    )
+
+    // Another session blocked on you gets a row of its own, under the momentum row.
+    return alert === null ? row : (
+      <Box flexDirection="column">
+        {row}
+        <Text color="#e5484d" bold>
+          {alert}
+        </Text>
       </Box>
     )
   })

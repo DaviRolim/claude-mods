@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Presence } from '../types'
-import { ago, describe, liveOnly, rowsOf, waitingCount } from './presence'
+import { ago, alertLine, blockedOthers, describe, liveOnly, rowsOf } from './presence'
 
 const MINUTE = 60_000
 const NOW = new Date(2026, 11, 11, 15, 0, 0).getTime()
@@ -27,7 +27,9 @@ test('the board drops closed sessions and puts the blocked ones first', () => {
   const live = liveOnly(board, NOW)
   expect(Object.keys(live)).not.toContain('gone')
   expect(rowsOf(live).map(row => row.id)).toEqual(['older', 'asks', 'done', 'busy'])
-  expect(waitingCount(live, 'asks')).toBe(1)
+  expect(blockedOthers(live, 'asks').map(row => row.id)).toEqual(['older'])
+  expect(alertLine(blockedOthers(live, null), NOW)).toBe('🔴 t · asked you something · 7m (+1 more, /waiting)')
+  expect(alertLine([], NOW)).toBeNull()
 
   expect(describe({ ...live.asks!, id: 'asks' }).text).toBe('asking permission')
   expect(describe({ ...live.older!, id: 'older' }).text).toBe('asked you something')
@@ -35,7 +37,7 @@ test('the board drops closed sessions and puts the blocked ones first', () => {
   expect(ago(75 * MINUTE)).toBe('1h 15m')
 })
 
-test('a session says when it waits, and the pane and band show the others', async ($, on) => {
+test('a session says when it waits, and the band, a toast and /waiting tell the others', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   // A store shared with other imagined sessions, which the test writes as them.
   const store = new Map<string, { value: unknown; version: number }>()
@@ -79,7 +81,11 @@ test('a session says when it waits, and the pane and band show the others', asyn
   on('session.state', (_, e) => ({ status: e.status }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('ui.status', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('ui.log', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } as never }))
 
@@ -105,42 +111,39 @@ test('a session says when it waits, and the pane and band show the others', asyn
   ])
   expect(board().me).toMatchObject({ status: 'waiting', waitingFor: 'permission prompt', since: NOW + MINUTE })
 
-  const said = await $.command.run({ command: 'waiting', args: '', ...typed })
-  expect('text' in said ? String(said.text) : '').toContain('Opened the waiting pane')
-
-  const pane = await $.ui.mount({
-    plugin: 'momentum',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'waiting',
-    props: {
-      title: 'Waiting on you',
-      isFocused: false,
-      bodyColumns: 80,
-      placement: 'dock',
-      scroll: { offset: 0, bodyRows: 30 },
-      view: {},
-    },
-  } as never)
-  expect((await pane.find({ type: 'Text', text: /blocked on you/ }))?.text).toContain('2 sessions are blocked on you')
-  // The longest wait first: the other session, waiting four minutes now.
-  const texts = (await pane.findAll({ type: 'Text' })).map(node => node.text ?? '')
-  const other = texts.findIndex(text => text.includes('Fix the API tests'))
-  const me = texts.findIndex(text => text.includes('Build the waiting pane (this session)'))
-  expect(other).toBeGreaterThan(-1)
-  expect(me).toBeGreaterThan(other)
-  expect(texts.some(text => text.includes('asking permission · 4m · api'))).toBe(true)
-  await pane.unmount()
-
-  // The band counts the other blocked session, not this one.
-  const band = await $.ui.mount({
-    plugin: 'momentum',
-    surface: 'desktop',
-    component: 'AbovePrompt',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 120, scroll: { offset: 0, bodyRows: 10 }, view: {} },
-  })
-  expect((await band.find({ type: 'Text', text: /waiting/ }))?.text).toContain('🔴 1 waiting')
+  // The band names the other blocked session, not this one, on a row of its own.
+  const mountBand = () =>
+    $.ui.mount({
+      plugin: 'momentum',
+      surface: 'desktop',
+      component: 'AbovePrompt',
+      props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 120, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+    })
+  await clock.advance(15_000)
+  let band = await mountBand()
+  expect((await band.find({ type: 'Text', text: /🔴/ }))?.text).toBe('🔴 Fix the API tests · asking permission · 4m')
   await band.unmount()
+  // It was blocked before this session looked: no toast for it.
+  expect(toasts.filter(text => text.startsWith('🔴'))).toEqual([])
+
+  // A third session gets blocked: one toast, and the band counts it.
+  const held = store.get('presence-v1')!
+  store.set('presence-v1', {
+    value: { ...(held.value as object), third: line({ title: 'Docs cleanup', status: 'waiting', waitingFor: 'input needed', since: NOW + MINUTE, seenAt: NOW + MINUTE }) },
+    version: held.version + 1,
+  })
+  await clock.advance(15_000)
+  expect(toasts.filter(text => text.startsWith('🔴'))).toEqual(['🔴 Docs cleanup: asked you something. It\'s waiting on you.'])
+  band = await mountBand()
+  expect((await band.find({ type: 'Text', text: /🔴/ }))?.text).toContain('(+1 more, /waiting)')
+  await band.unmount()
+
+  // /waiting lists every session, blocked ones first.
+  const said = await $.command.run({ command: 'waiting', args: '', ...typed })
+  const text = 'text' in said ? String(said.text) : ''
+  expect(text).toContain('2 other sessions are waiting on you.')
+  expect(text.indexOf('Fix the API tests')).toBeLessThan(text.indexOf('Build the waiting pane (this session)'))
+  expect(text).toContain('“build the waiting on you panel”')
 
   // Closing the session takes its line off.
   await $.session.end({ reason: 'other', sessionId: 'me' } as never)

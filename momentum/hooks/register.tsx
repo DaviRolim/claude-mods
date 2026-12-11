@@ -15,6 +15,7 @@ import {
   sceneSvg,
   score,
   tierOf,
+  TIERS,
 } from './momentum'
 import type { Activity } from './momentum'
 
@@ -345,7 +346,7 @@ export const register: Register = on => {
     const idle = minutesAgo(now)
     const streak = now.streakStart === null ? 0 : Math.round((now.at - now.streakStart) / 60_000)
     const lines = [
-      `${tier.icon} ${tier.name} (level ${now.tier + 1} of 8): ${now.xp} XP`,
+      `${tier.icon} ${tier.name} (level ${now.tier + 1} of ${TIERS.length}): ${now.xp} XP`,
       next === null ? 'Top level reached.' : `${bar(into / span, 20)} ${into}/${span} to ${next.icon} ${next.name}`,
       `${MOOD_LABEL[now.mood]}${idle === null ? '' : `, last message ${idle}m ago`}, heat ${now.heat}%`,
       `Today: ${now.messages} messages across ${now.sessions} sessions (${now.deepSessions} deep, longest ${now.longest} messages)`,

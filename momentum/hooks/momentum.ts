@@ -11,7 +11,10 @@ export const COLD_AFTER = 30 * MINUTE
 /** The window that decides whether you're on a roll. */
 const ROLL_WINDOW = 20 * MINUTE
 
-export type Tier = { name: string; icon: string; xp: number; hue: number; sat: number }
+/** What a level adds to the scene beyond the embers. */
+export type Extra = 'pulse' | 'nebula' | 'beams' | 'spiral' | 'horizon' | 'bang'
+
+export type Tier = { name: string; icon: string; xp: number; hue: number; sat: number; extra?: Extra }
 
 export const TIERS: readonly Tier[] = [
   { name: 'Pilot Light', icon: '🕯️', xp: 0, hue: 215, sat: 18 },
@@ -22,6 +25,12 @@ export const TIERS: readonly Tier[] = [
   { name: 'Inferno', icon: '🌋', xp: 800, hue: 352, sat: 72 },
   { name: 'Starfire', icon: '💫', xp: 1200, hue: 300, sat: 58 },
   { name: 'Supernova', icon: '🌟', xp: 1800, hue: 262, sat: 72 },
+  { name: 'Pulsar', icon: '🔷', xp: 2500, hue: 208, sat: 90, extra: 'pulse' },
+  { name: 'Nebula', icon: '🌌', xp: 3300, hue: 322, sat: 62, extra: 'nebula' },
+  { name: 'Quasar', icon: '⚪', xp: 4300, hue: 46, sat: 72, extra: 'beams' },
+  { name: 'Galaxy', icon: '🌀', xp: 5500, hue: 236, sat: 66, extra: 'spiral' },
+  { name: 'Event Horizon', icon: '🕳️', xp: 7000, hue: 40, sat: 80, extra: 'horizon' },
+  { name: 'Big Bang', icon: '💥', xp: 9000, hue: 330, sat: 85, extra: 'bang' },
 ]
 
 export function tierAt(xp: number): number {
@@ -255,16 +264,164 @@ export function parseScene(name: string): { visualTier: number; mood: Mood } | n
   return { visualTier: Number(match[1]), mood: match[2] as Mood }
 }
 
+const RAINBOW = [0, 32, 52, 140, 190, 250, 300]
+
+/** The shapes a level adds behind its embers, and the styles they move by. */
+function extraParts(
+  extra: Extra | undefined,
+  h: number,
+  s: number,
+  mood: Mood,
+  random: () => number,
+): { defs: string; style: string; parts: string[] } {
+  const glow = PACE[mood].glow
+  const core = hex(h + 18, Math.min(95, s + 10), 78)
+  const ember = hex(h, Math.min(95, s + 10), 62)
+  const parts: string[] = []
+
+  if (extra === undefined || mood === 'cold') {
+    return { defs: '', style: '', parts }
+  }
+
+  if (extra === 'pulse' || extra === 'bang') {
+    // Rings swelling out of the lower corners, one at a time.
+    const colors = extra === 'bang' ? [hex(0, 85, 65), hex(52, 90, 62), hex(190, 85, 60)] : [core, ember]
+    colors.forEach((color, i) => {
+      const delay = (-(i * 6) / colors.length).toFixed(1)
+      for (const cx of [0, 1600]) {
+        parts.push(
+          `<circle class="ring" cx="${cx}" cy="1000" r="260" fill="none" stroke="${color}" stroke-width="3" opacity="0.4" style="animation-delay:${delay}s"/>`,
+        )
+      }
+    })
+
+    if (extra === 'bang') {
+      // Rays from each lower corner in every color.
+      RAINBOW.forEach((hue, i) => {
+        // A fan kept to the corner, clear of the words in the middle.
+        const angle = (-12 - i * 11) * (Math.PI / 180)
+        const length = 380 + random() * 180
+        const dx = Math.cos(angle) * length
+        const dy = Math.sin(angle) * length
+        const color = hex(hue, 85, 62)
+        parts.push(
+          `<line class="g" x1="0" y1="1000" x2="${dx.toFixed(0)}" y2="${(1000 + dy).toFixed(0)}" stroke="${color}" stroke-width="2" opacity="${(glow * 0.9).toFixed(2)}" style="animation-delay:-${i}s"/>`,
+          `<line class="g" x1="1600" y1="1000" x2="${(1600 - dx).toFixed(0)}" y2="${(1000 + dy).toFixed(0)}" stroke="${color}" stroke-width="2" opacity="${(glow * 0.9).toFixed(2)}" style="animation-delay:-${i + 0.5}s"/>`,
+        )
+      })
+    }
+
+    return {
+      defs: '',
+      style:
+        '.ring{transform-box:fill-box;transform-origin:center;animation:ring 6s ease-out infinite}' +
+        '@keyframes ring{from{transform:scale(0.3);opacity:0.6}to{transform:scale(2.6);opacity:0}}',
+      parts,
+    }
+  }
+
+  if (extra === 'nebula') {
+    const pink = hex(h, Math.min(95, s), 62)
+    const teal = hex(h + 170, Math.min(95, s), 52)
+    const clouds: [number, number, number, number, string][] = [
+      [160, 240, 420, 260, 'n1'],
+      [1450, 300, 400, 250, 'n2'],
+      [220, 720, 380, 240, 'n2'],
+      [1420, 760, 420, 260, 'n1'],
+    ]
+    clouds.forEach(([cx, cy, rx, ry, id], i) => {
+      parts.push(
+        `<ellipse class="cloud" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#${id})" style="animation-delay:-${i * 7}s"/>`,
+      )
+    })
+
+    return {
+      defs:
+        `<radialGradient id="n1"><stop offset="0" stop-color="${pink}" stop-opacity="${(glow * 0.9).toFixed(2)}"/><stop offset="1" stop-color="${pink}" stop-opacity="0"/></radialGradient>` +
+        `<radialGradient id="n2"><stop offset="0" stop-color="${teal}" stop-opacity="${(glow * 0.8).toFixed(2)}"/><stop offset="1" stop-color="${teal}" stop-opacity="0"/></radialGradient>`,
+      style:
+        '.cloud{animation:drift 28s ease-in-out infinite alternate}' +
+        '@keyframes drift{from{transform:translate(0,0)}to{transform:translate(70px,-45px)}}',
+      parts,
+    }
+  }
+
+  if (extra === 'beams') {
+    // Light pouring up the left and right edges.
+    for (const x of [70, 1530]) {
+      parts.push(
+        `<rect class="g" x="${x - 60}" y="0" width="120" height="1000" fill="url(#beam)" opacity="0.5"/>`,
+        `<rect class="g" x="${x - 3}" y="0" width="6" height="1000" fill="url(#beam)" style="animation-delay:-3s"/>`,
+      )
+    }
+
+    return {
+      defs: `<linearGradient id="beam" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="${ember}" stop-opacity="${Math.min(1, glow * 1.6).toFixed(2)}"/><stop offset="0.6" stop-color="${ember}" stop-opacity="${glow.toFixed(2)}"/><stop offset="1" stop-color="${ember}" stop-opacity="0"/></linearGradient>`,
+      style: '',
+      parts,
+    }
+  }
+
+  if (extra === 'spiral') {
+    // Two slowly turning spiral galaxies, upper left and lower right.
+    const arms: string[] = []
+    for (let arm = 0; arm < 2; arm += 1) {
+      for (let k = 0; k < 34; k += 1) {
+        const angle = arm * Math.PI + k * 0.3
+        const radius = 14 + k * 7
+        const x = Math.cos(angle) * radius + (random() - 0.5) * 10
+        const y = Math.sin(angle) * radius * 0.6 + (random() - 0.5) * 8
+        const r = Math.max(1.4, 4.6 - k * 0.09).toFixed(1)
+        arms.push(`<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${r}" fill="${k % 3 === 0 ? core : ember}" opacity="0.75"/>`)
+      }
+    }
+    const galaxy = arms.join('')
+    parts.push(
+      `<ellipse cx="210" cy="230" rx="170" ry="110" fill="url(#glow)"/>`,
+      `<g transform="translate(210 230)"><g class="spin">${galaxy}</g></g>`,
+      `<ellipse cx="1400" cy="780" rx="170" ry="110" fill="url(#glow)"/>`,
+      `<g transform="translate(1400 780) scale(0.8)"><g class="spin" style="animation-duration:120s">${galaxy}</g></g>`,
+    )
+
+    return {
+      defs: '',
+      style: '.spin{animation:spin 90s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}',
+      parts,
+    }
+  }
+
+  // The event horizon: a dark disk ringed with gold, upper right.
+  const shadow = hex(h, 25, 5)
+  parts.push(
+    `<ellipse cx="1360" cy="260" rx="330" ry="160" fill="url(#glow)"/>`,
+    `<g transform="translate(1360 260) rotate(-14)">`,
+    `<ellipse class="orbit" cx="0" cy="0" rx="250" ry="62" fill="none" stroke="${ember}" stroke-width="7" stroke-dasharray="40 14" opacity="0.75"/>`,
+    `<ellipse class="orbit" cx="0" cy="0" rx="190" ry="44" fill="none" stroke="${core}" stroke-width="3" stroke-dasharray="22 10" opacity="0.8" style="animation-duration:14s"/>`,
+    `<circle cx="0" cy="0" r="104" fill="${shadow}"/>`,
+    `<circle cx="0" cy="0" r="110" fill="none" stroke="${core}" stroke-width="3" opacity="0.85"/>`,
+    `<path d="M-250 0 A250 62 0 0 0 250 0" fill="none" stroke="${ember}" stroke-width="7" stroke-dasharray="40 14" opacity="0.75"/>`,
+    '</g>',
+  )
+
+  return {
+    defs: '',
+    style: '.orbit{animation:orbit 20s linear infinite}@keyframes orbit{to{stroke-dashoffset:-540}}',
+    parts,
+  }
+}
+
 export function sceneSvg(visualTier: number, mood: Mood): string {
-  const { hue: h, sat } = tierOf(visualTier)
+  const { hue: h, sat, extra } = tierOf(visualTier)
   const s = sat * SATURATION[mood]
   const pace = PACE[mood]
   const random = seeded(visualTier * 31 + mood.length * 7 + 3)
   const ember = hex(h, Math.min(95, s + 10), 62)
   const core = hex(h + 18, Math.min(95, s + 10), 78)
   const glow = hex(h, Math.min(95, s), 52)
-  const count = Math.round((10 + visualTier * 4) * pace.count)
-  const parts: string[] = []
+  const count = Math.round((10 + Math.min(visualTier, 8) * 4) * pace.count)
+  const added = extraParts(extra, h, s, mood, random)
+  const parts: string[] = [...added.parts]
+  const isRainbow = extra === 'bang' && mood !== 'cold'
 
   for (let i = 0; i < count; i += 1) {
     const isLeft = i % 2 === 0
@@ -273,7 +430,8 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
     const r = (1.5 + random() * 4.5).toFixed(1)
     const duration = (pace.rise * (0.7 + random() * 0.6)).toFixed(1)
     const delay = (-random() * pace.rise).toFixed(1)
-    const fill = random() < 0.3 ? core : ember
+    const tint = random() < 0.3 ? core : ember
+    const fill = isRainbow ? hex(RAINBOW[i % RAINBOW.length]!, 85, 66) : tint
     parts.push(
       `<circle class="p" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${r}" fill="${fill}" opacity="0.7" style="animation-duration:${duration}s;animation-delay:${delay}s"/>`,
     )
@@ -303,6 +461,7 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
     '<defs>',
     `<radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${glow}" stop-opacity="${pace.glow}"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>`,
     '<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="top"/><stop offset="1" class="foot"/></linearGradient>',
+    added.defs,
     '</defs>',
     '<style>',
     `.top{stop-color:${lightTop}}.foot{stop-color:${lightFoot}}`,
@@ -313,6 +472,7 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
     '@keyframes breathe{from{opacity:0.6}to{opacity:1}}',
     '.t{animation-name:twinkle;animation-timing-function:ease-in-out;animation-iteration-count:infinite;animation-direction:alternate}',
     '@keyframes twinkle{from{opacity:0.15}to{opacity:0.8}}',
+    added.style,
     '</style>',
     '<rect width="1600" height="1000" fill="url(#sky)"/>',
     '<ellipse class="g" cx="0" cy="1000" rx="720" ry="560" fill="url(#glow)"/>',

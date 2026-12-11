@@ -315,6 +315,10 @@ const SCENE_NAME = 'mists'
 
 // While on, Mistborn Night keeps the look: another mod's theme.set is answered without reaching the app.
 let holding = true
+// The last look another mod asked for, kept back or let through, drawn again the moment
+// /mistborn off lets themes through: that mod thinks its look still stands, so it won't ask again
+// until its look changes. Up to a minute old for momentum, whose next scan sets the current one.
+let othersLook: ThemeSetArgs | null = null
 
 // A session left idle holds the scene still: a moving backdrop costs about half a CPU core while it shows, a still one nothing.
 const IDLE_AFTER = 15 * 60_000
@@ -384,7 +388,11 @@ export const register: Register = on => {
   on('theme.set', async ($, e, next) => {
     const b = e.backdrop
     const isOurs = b !== undefined && 'scene' in b && b.scene === SCENE_NAME
-    if (!holding || isOurs) {
+    if (isOurs) {
+      return next(e)
+    }
+    othersLook = e
+    if (!holding) {
       return next(e)
     }
     return {
@@ -396,6 +404,16 @@ export const register: Register = on => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'off') {
       holding = false
+      const look = othersLook
+      if (look !== null) {
+        try {
+          if ((await $.theme.set(look)).isDrawn) {
+            return { text: 'The mists lift, and the theme they held back shows again. /mistborn on brings the night back.' }
+          }
+        } catch (error) {
+          $.ui.log(`mistborn-night: the held-back theme was refused: ${String(error)}`, { to: 'debug' })
+        }
+      }
       return { text: 'The mists lift. Other themes can set the look again; the next one that changes will show. /mistborn on brings the night back.' }
     }
     if (arg === '' || arg === 'on') {

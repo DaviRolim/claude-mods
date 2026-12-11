@@ -45,7 +45,7 @@ A dark theme set in a city of ash and mist at night:
 - **Colors**: blue-black surfaces, mist-pale text, a steel-blue accent, brass warnings.
 - **Messages**: your messages sit in a navy bubble with a faint blue glow; replies and tool calls sit on near-solid dark panels so they stay readable over the mist.
 - **Sound** (press the speaker in the session's title bar): low wind, the mist breathing, ash ticking on roofs and distant tones, plus soft bells when you send a message and when a reply is done.
-- **It keeps the look**: while it is on, another mod's theme (such as momentum's) can't replace the mists. `/mistborn off` lets other themes through again, `/mistborn on` brings the night back, and `/mistborn status` says which.
+- **It keeps the look**: while it is on, another mod's theme (such as momentum's) can't replace the mists. `/mistborn off` lets other themes through again and at once draws the last one it held back, `/mistborn on` brings the night back, and `/mistborn status` says which.
 
 The backdrop, colors, message styles and sound show in the desktop and mobile apps; the terminal draws none of them. With reduced motion turned on, the scene holds still. It also holds still in a session with no message or tool call for 15 minutes, since a moving backdrop costs about half a CPU core while it shows; your next message sets the mists moving again.
 

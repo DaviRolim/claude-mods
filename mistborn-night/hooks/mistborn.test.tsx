@@ -27,9 +27,11 @@ test('the whole look is accepted, and /mistborn on sets it again', async ($, on)
   expect(logs).toEqual([])
   expect(reached).toEqual(['mists'])
 
-  // The test's $ carries no theme noun, so another mod's call can't be played here: /mistborn off sets nothing, on sets the mists again.
-  await $.command.run({ command: 'mistborn', args: 'off', ...typed })
+  // The test's $ carries no theme noun, so another mod's call can't be played here: with nothing
+  // held back, /mistborn off sets nothing and says so; on sets the mists again.
+  const off = await $.command.run({ command: 'mistborn', args: 'off', ...typed })
   expect(reached).toEqual(['mists'])
+  expect('text' in off ? String(off.text) : '').toContain('the next one that changes will show')
 
   await $.command.run({ command: 'mistborn', args: 'on', ...typed })
   expect(reached).toEqual(['mists', 'mists'])

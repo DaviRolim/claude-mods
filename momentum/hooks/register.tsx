@@ -26,7 +26,6 @@ import { addWins, emptyWins, FIX_WITHIN, isAhead, outcomeOf, winCount, winLines,
 import type { Added, BashRecord, Win } from './wins'
 
 const snapshot = atom({ plugin: 'momentum', key: 'snapshot' } as const, null, { shape: 'snap-1' })
-const isHidden = atom({ plugin: 'momentum', key: 'isHidden' } as const, false)
 const winsToday = atom({ plugin: 'momentum', key: 'wins' } as const, null as Wins | null)
 const board = atom({ plugin: 'momentum', key: 'board' } as const, null as BoardView | null)
 
@@ -528,7 +527,7 @@ export const register: Register = on => {
       previous = now
       await update($, snapshot, () => now)
       await update($, winsToday, () => wins)
-      $.ui.status(headline(now))
+      $.ui.status(headline(now, winCount(wins)))
       await applyLook(now)
 
       const said = was === null ? null : celebration(now, was)
@@ -575,6 +574,7 @@ export const register: Register = on => {
     // Draw the last known look at once, then catch up with the transcripts.
     const last = await read($, snapshot)
     if (last !== null) {
+      $.ui.status(headline(last, winCount((await read($, winsToday)) ?? emptyWins(0))))
       await applyLook(last)
     }
     void scan()
@@ -707,7 +707,6 @@ export const register: Register = on => {
           : '🔔 Momentum chimes are on: a level-up and going on a roll each play a short sound, in one session only. /momentum sound off mutes them.',
       }
     }
-    await update($, isHidden, () => false)
     await rescan?.(true)
     const now = await read($, snapshot)
 
@@ -751,59 +750,22 @@ export const register: Register = on => {
     return <Svg source={svg} alt="Embers rising from a warm glow" />
   })
 
+  // The band above the prompt stays empty unless another session is blocked on you.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const now = await read($, snapshot)
-
-    if (e.props.hasSurvey || now === null || (await read($, isHidden))) {
+    if (e.props.hasSurvey) {
       return next(e)
     }
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const wins = await read($, winsToday)
     const view = await read($, board)
     const alert = view === null ? null : alertLine(blockedOthers(view.sessions, view.me), view.at)
-    const tier = tierOf(now.tier)
-    const accent = paletteInputs(now.visualTier, now.mood).roles.accent
-    const { next: ahead, into, span } = progress(now)
-    const idle = minutesAgo(now)
-    const mood =
-      now.mood === 'cooling' || now.mood === 'cold'
-        ? `${MOOD_LABEL[now.mood]} ${idle ?? 0}m`
-        : MOOD_LABEL[now.mood]
+    if (alert === null) {
+      return next(e)
+    }
+    const { Text } = $.ui.resolve(e)
 
-    const row = (
-      <Box flexDirection="row" gap={1}>
-        <Text color={accent} bold>
-          {tier.icon} {tier.name}
-        </Text>
-        <Text color={accent}>
-          {bar(into / span, 12)}
-        </Text>
-        <Text dimColor>
-          {ahead === null ? `${now.xp} XP · max level` : `${into}/${span} XP → ${ahead.name}`}
-        </Text>
-        <Text color={now.mood === 'roll' ? accent : undefined} dimColor={now.mood !== 'roll'}>
-          {mood}
-        </Text>
-        <Text dimColor>
-          · 💬 {now.messages} · {now.sessions} sessions
-        </Text>
-        {wins !== null && winCount(wins) > 0 ? (
-          <Text color={accent}>
-            · 🏆 {winCount(wins)}
-          </Text>
-        ) : null}
-        <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />
-      </Box>
-    )
-
-    // Another session blocked on you gets a row of its own, under the momentum row.
-    return alert === null ? row : (
-      <Box flexDirection="column">
-        {row}
-        <Text color="#e5484d" bold>
-          {alert}
-        </Text>
-      </Box>
+    return (
+      <Text color="#e5484d" bold>
+        {alert}
+      </Text>
     )
   })
 }

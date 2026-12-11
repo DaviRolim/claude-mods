@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 
 import { sceneSvg } from './momentum'
 
@@ -24,6 +25,16 @@ const FILES: Record<string, string> = {
   'b.jsonl': [human(7), human(3), toolResult(2), human(1)].join('\n') + '\n',
 }
 
+const typed = { origin: { kind: 'composer' } as const, presentation: { isFullscreen: false, columns: 80 } }
+
+/** What /momentum says about today: its messages and sessions line. */
+async function today($: Engine): Promise<string> {
+  const said = await $.command.run({ command: 'momentum', args: '', ...typed })
+  const text = 'text' in said ? String(said.text) : ''
+
+  return text.split('\n').find(line => line.startsWith('Today:')) ?? text
+}
+
 const BAND = {
   plugin: 'momentum',
   component: 'AbovePrompt',
@@ -38,14 +49,18 @@ const BAND = {
   },
 } as const
 
-test('the band and look follow activity, then cool when idle', async ($, on) => {
+test('the status line follows activity, then cools when idle, and the band stays empty', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.store(on)
   mock.env(on, { HOME: '/Users/t' })
 
   on('command.register', () => ({ value: { command: 'momentum' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('ui.status', () => ({ value: undefined }))
+  const statuses: string[] = []
+  on('ui.status', (_, e) => {
+    statuses.push(e.text ?? '')
+    return { value: undefined }
+  })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   on('fs.list', (_, e) => {
@@ -73,21 +88,19 @@ test('the band and look follow activity, then cool when idle', async ($, on) => 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(0)
 
+  expect(statuses.at(-1)).toBe('🌱 Kindling ▱▱▱▱▱▱▱▱▱▱ 0/150 → Flame · ⚡ On a roll')
+  expect(await today($)).toContain('Today: 7 messages across 2 sessions')
+
+  // Nothing is blocked on you, so the band above the prompt draws nothing of momentum's.
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /Kindling/ }))?.text).toContain('Kindling')
-    expect(await ui.find({ type: 'Text', text: /On a roll/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /0\/150 XP → Flame/ })).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: /sessions/ }))?.text).toContain('7 · 2 sessions')
+    expect(await ui.find({ type: 'Text', text: /Kindling|🔴/ })).toBeUndefined()
     await ui.unmount()
   }
 
   // Thirty-one quiet minutes: cold, and the look slips a level.
   await clock.advance(31 * MINUTE)
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /Embers/ }))?.text).toContain('Embers 32m')
-  expect(await ui.find({ type: 'Text', text: /Kindling/ })).toBeDefined()
-  await ui.unmount()
+  expect(statuses.at(-1)).toBe('🌱 Kindling ▱▱▱▱▱▱▱▱▱▱ 0/150 → Flame · 🧊 Embers 32m idle')
 })
 
 test('a cold scene holds still, a warm one moves', () => {
@@ -170,9 +183,6 @@ test('between sweeps only busy folders are listed, and a fresh scan is shared', 
   store.set('scan-lease-v1', { value: NOW + 2 * MINUTE, version: 99 })
   await clock.advance(MINUTE)
   expect(listed).toEqual([])
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /sessions/ }))?.text).toContain('7 · 2 sessions')
-  await ui.unmount()
 
   // Ten minutes after the first, a full sweep again, saved while another session saves too:
   // its transcript is kept beside this one's.
@@ -181,7 +191,5 @@ test('between sweeps only busy folders are listed, and a fresh scan is shared', 
   await clock.advance(8 * MINUTE)
   expect(listed).toContain('/old')
   expect(interfere).toBe(false)
-  const merged = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await merged.find({ type: 'Text', text: /sessions/ }))?.text).toContain('8 · 3 sessions')
-  await merged.unmount()
+  expect(await today($)).toContain('Today: 8 messages across 3 sessions')
 })

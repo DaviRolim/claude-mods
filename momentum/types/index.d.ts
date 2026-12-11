@@ -53,6 +53,6 @@ export type BoardView = { sessions: Record<string, Presence>; me: string | null;
 
 declare module 'claude-code' {
   interface PluginState {
-    momentum: { snapshot: Shaped<Snapshot | null>; isHidden: boolean; wins: Wins | null; board: BoardView | null }
+    momentum: { snapshot: Shaped<Snapshot | null>; wins: Wins | null; board: BoardView | null }
   }
 }

@@ -146,17 +146,17 @@ export function progress(snapshot: Snapshot): { next: Tier | null; into: number;
   return { next, into: snapshot.xp - here.xp, span: next.xp - here.xp }
 }
 
-export function bar(fraction: number, cells: number): string {
+export function bar(fraction: number, cells: number, filled = '█', empty = '░'): string {
   const full = Math.max(0, Math.min(cells, Math.round(fraction * cells)))
 
-  return '█'.repeat(full) + '░'.repeat(cells - full)
+  return filled.repeat(full) + empty.repeat(cells - full)
 }
 
-/** One line for the status bar. */
-export function headline(snapshot: Snapshot): string {
+/** Momentum's one line, in the status line: level, progress to the next, mood and today's wins. */
+export function headline(snapshot: Snapshot, wins = 0): string {
   const tier = tierOf(snapshot.tier)
   const { next, into, span } = progress(snapshot)
-  const ahead = next === null ? 'max level' : `${span - into} XP to ${next.name}`
+  const ahead = next === null ? `${snapshot.xp} XP · max level` : `${bar(into / span, 10, '▰', '▱')} ${into}/${span} → ${next.name}`
   const idle = minutesAgo(snapshot)
   let mood = MOOD_LABEL[snapshot.mood]
 
@@ -164,7 +164,7 @@ export function headline(snapshot: Snapshot): string {
     mood += idle === null ? '' : ` ${idle}m idle`
   }
 
-  return `${tier.icon} ${tier.name} · ${snapshot.xp} XP (${ahead}) · ${mood}`
+  return `${tier.icon} ${tier.name} ${ahead} · ${mood}${wins > 0 ? ` · 🏆 ${wins}` : ''}`
 }
 
 // Colors

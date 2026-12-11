@@ -97,7 +97,11 @@ test('a commit, a push and a fixed test run earn XP, toasts and badges', async (
 
   on('command.register', () => ({ value: { command: 'momentum' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('ui.status', () => ({ value: undefined }))
+  const statuses: string[] = []
+  on('ui.status', (_, e) => {
+    statuses.push(e.text ?? '')
+    return { value: undefined }
+  })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }
@@ -144,9 +148,7 @@ test('a commit, a push and a fixed test run earn XP, toasts and badges', async (
 
   // 20 + 30 + 40 + three badges: 165 XP, past Spark (60) and Kindling (150).
   expect(toasts.some(t => t.includes('Level up! You reached Kindling'))).toBe(true)
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /🏆/ }))?.text).toContain('🏆 3')
-  await ui.unmount()
+  expect(statuses.at(-1)).toContain(' · 🏆 3')
 
   const shown = await $.command.run({ command: 'momentum', args: '', ...typed })
   const text = 'text' in shown ? String(shown.text) : ''

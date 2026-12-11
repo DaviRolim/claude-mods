@@ -489,3 +489,33 @@ export function sceneSvg(visualTier: number, mood: Mood): string {
     '</svg>',
   ].join('')
 }
+
+/** A sound worth playing: a level reached today, or going on a roll. */
+export type Chime = { kind: 'level'; day: number; tier: number } | { kind: 'roll'; at: number }
+/** The last chime of each kind any session played. */
+export type Chimed = { level?: { day: number; tier: number }; rollAt?: number }
+
+/** Going on a roll chimes at most this often. */
+export const ROLL_CHIME_EVERY = 15 * MINUTE
+/** The first cosmic level, which gets the grander chime. */
+const COSMIC = TIERS.findIndex(tier => tier.extra !== undefined)
+
+/** The record with this chime claimed, or null when it already played: each level once a day. */
+export function claimChime(last: Chimed, chime: Chime): Chimed | null {
+  if (chime.kind === 'level') {
+    const played = last.level
+    return played !== undefined && played.day === chime.day && played.tier >= chime.tier
+      ? null
+      : { ...last, level: { day: chime.day, tier: chime.tier } }
+  }
+
+  return last.rollAt !== undefined && chime.at - last.rollAt < ROLL_CHIME_EVERY ? null : { ...last, rollAt: chime.at }
+}
+
+export function chimeAsset(chime: Chime): string {
+  if (chime.kind === 'roll') {
+    return 'sounds/roll.wav'
+  }
+
+  return chime.tier >= COSMIC ? 'sounds/level-up-cosmic.wav' : 'sounds/level-up.wav'
+}

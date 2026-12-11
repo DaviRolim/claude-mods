@@ -13,6 +13,7 @@ A theme that makes you want to keep going. It reads today's activity across ever
 - A progress bar above the prompt, toasts for level-ups and milestones, and `/momentum` for today's stats.
 - **Wins**: real progress earns XP too, spotted in the commands Claude runs: 20 for a commit, 30 for a push, 60 for opening a PR, 80 for merging one, 15 for passing tests (at most once per 10 minutes) and 40 when failing tests pass again. Each win gets a toast, and the band shows today's count as 🏆.
 - **Badges**, once a day each for 25 XP: 🌅 Opening move, 🧱 Steady hands, ⚙️ Commit machine, 🚀 Shipped, 🚪 Open door, 🎉 Merged, 🔁 Full loop, 🟢 All green, 🩹 Bug squasher and 🐞 Exterminator. `/momentum` lists the ones you have and what's left. Commands you run yourself outside Claude don't count.
+- **Chimes**: a level-up plays a short bell arpeggio (a grander one from 🔷 Pulsar on) and going on a roll plays a quick rising sparkle, at most every 15 minutes. With several sessions open only one of them plays each chime. `/momentum sound off` mutes them in every session and `/momentum sound on` brings them back. Sounds play on macOS; a Linux or Windows terminal has no player. They're made by `scripts/make-momentum-sounds.py`.
 
 Colors and the backdrop draw in the desktop and mobile apps; the terminal gets the progress bar and status line.
 

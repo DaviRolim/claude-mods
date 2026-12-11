@@ -5,6 +5,8 @@ import type { Mood, Snapshot, Wins } from '../types'
 import { makeColors } from './make-colors.js'
 import {
   bar,
+  chimeAsset,
+  claimChime,
   headline,
   minutesAgo,
   MOOD_LABEL,
@@ -17,7 +19,7 @@ import {
   tierOf,
   TIERS,
 } from './momentum'
-import type { Activity } from './momentum'
+import type { Activity, Chime, Chimed } from './momentum'
 import { addWins, emptyWins, FIX_WITHIN, isAhead, outcomeOf, winCount, winLines, winsOfDay, winToast } from './wins'
 import type { Added, BashRecord, Win } from './wins'
 
@@ -160,7 +162,44 @@ async function saveWins($: EngineInterface, list: readonly Win[], now: number): 
   return null
 }
 
-type Toast = { text: string; timeoutMs: number }
+/** Set to true when someone turns chimes off, for every session. */
+const SOUND_OFF_KEY = 'sound-off-v1'
+/** The last chime of each kind any session played, so one session plays it, not all of them. */
+const CHIME_KEY = 'chime-v1'
+
+/**
+ * Plays a chime unless sound is off or another session already played it. Only the claim is
+ * awaited: the clip plays on while the caller goes on.
+ */
+/** Whether chimes are muted; a store that can't answer counts as not muted. */
+async function isMuted($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.store.get(SOUND_OFF_KEY)) === true
+  } catch {
+    return false
+  }
+}
+
+async function ring($: EngineInterface, chime: Chime): Promise<void> {
+  try {
+    if (await isMuted($)) {
+      return
+    }
+    const held = await $.store.get(CHIME_KEY, { isVersioned: true })
+    const claimed = claimChime((held.value ?? {}) as Chimed, chime)
+    // Already played, or lost to another session that just wrote: that one plays it.
+    if (claimed === null || !(await $.store.set(CHIME_KEY, claimed, { ifVersion: held.version })).isSet) {
+      return
+    }
+    $.audio.play({ asset: chimeAsset(chime) }, { gain: 0.8 }).catch((error: unknown) => {
+      $.ui.log(`momentum: chime not played: ${String(error)}`, { to: 'debug' })
+    })
+  } catch (error) {
+    $.ui.log(`momentum: chime not played: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+type Toast = { text: string; timeoutMs: number; chime?: Chime }
 
 const MILESTONES = [10, 25, 50, 100, 150, 200, 300]
 
@@ -326,6 +365,7 @@ export const register: Register = on => {
         return {
           text: `${tier.icon} Level up! You reached ${tier.name}.${ahead === null ? ' Top of the sky.' : ` Next: ${ahead.name} at ${ahead.xp} XP.`}`,
           timeoutMs: 9000,
+          chime: { kind: 'level', day: startOfToday(now.at), tier: now.tier },
         }
       }
 
@@ -345,6 +385,7 @@ export const register: Register = on => {
               ? `⚡ On a roll! ${now.activeSessions} sessions humming at once.`
               : `⚡ On a roll! ${now.recent} messages in the last 20 minutes.`,
           timeoutMs: 6000,
+          chime: { kind: 'roll', at: now.at },
         }
       }
       if (now.mood === 'cooling' && (was.mood === 'active' || was.mood === 'roll')) {
@@ -412,6 +453,9 @@ export const register: Register = on => {
       if (toast !== null) {
         $.ui.toast(toast.text, { timeoutMs: toast.timeoutMs })
       }
+      if (said?.chime !== undefined) {
+        await ring($, said.chime)
+      }
     }
 
     async function scan(isForced = false): Promise<void> {
@@ -439,6 +483,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'momentum',
       description: "Show today's momentum: level, XP, streak and sessions",
+      argumentHint: '[sound on|off]',
     })
 
     // Draw the last known look at once, then catch up with the transcripts.
@@ -498,7 +543,24 @@ export const register: Register = on => {
     return ran
   })
 
-  on('command.run', { command: 'momentum' }, async $ => {
+  on('command.run', { command: 'momentum' }, async ($, e) => {
+    const args = e.args.trim()
+    if (/^sound\b/i.test(args)) {
+      const choice = /^sound(?:\s+(on|off))?$/i.exec(args)
+      if (choice === null) {
+        return { text: 'Usage: /momentum sound on, /momentum sound off, or /momentum sound to see which.' }
+      }
+      if (choice[1] !== undefined) {
+        await $.store.set(SOUND_OFF_KEY, choice[1].toLowerCase() === 'off')
+      }
+      const isOff = await isMuted($)
+
+      return {
+        text: isOff
+          ? '🔇 Momentum chimes are off in every session. /momentum sound on brings them back.'
+          : '🔔 Momentum chimes are on: a level-up and going on a roll each play a short sound, in one session only. /momentum sound off mutes them.',
+      }
+    }
     await update($, isHidden, () => false)
     await rescan?.(true)
     const now = await read($, snapshot)
@@ -520,6 +582,9 @@ export const register: Register = on => {
       ...winLines(wins ?? emptyWins(0)),
       'XP: 10 a message, 25 a session, 60 a deep session (8+ messages), 5 a combo (messages under 5 minutes apart).',
       'Wins: 20 a commit, 30 a push, 60 a PR opened, 80 a PR merged, 15 for passing tests (once per 10 minutes), 40 when failing tests pass again, 25 a badge.',
+      (await isMuted($))
+        ? 'Chimes: off (/momentum sound on)'
+        : 'Chimes: on for level-ups and rolls (/momentum sound off)',
       'Idle 15 minutes and the colors cool; 30 and the theme slips a level each half hour until you are back.',
     ]
 

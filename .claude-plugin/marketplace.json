@@ -1,11 +1,18 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "DaviRolim" },
+  "owner": {
+    "name": "DaviRolim"
+  },
   "plugins": [
     {
       "name": "momentum",
       "source": "./momentum",
       "description": "A theme that levels up with your Claude activity today and cools down when you go idle."
+    },
+    {
+      "name": "mistborn-night",
+      "source": "./mistborn-night",
+      "description": "Luthadel at night: drifting mists, falling ash and faint Allomantic lines."
     }
   ]
 }

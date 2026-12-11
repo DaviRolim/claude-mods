@@ -31,3 +31,35 @@ claude plugin install momentum --marketplace DaviRolim/claude-mods
 ```
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `DaviRolim/claude-mods`, then Add plugin.
+
+## mistborn-night
+
+A dark theme set in a city of ash and mist at night:
+
+- **A moving backdrop**: three layers of mist drift and swirl over dark rooftops and a cluster of palace spires, ash falls at three depths, lamplight flickers behind shutters, and a cloaked figure crouches on a tower while faint blue lines to nearby metal fade in and out.
+- **Colors**: blue-black surfaces, mist-pale text, a steel-blue accent, brass warnings.
+- **Messages**: your messages sit in a navy bubble with a faint blue glow; replies and tool calls sit on near-solid dark panels so they stay readable over the mist.
+- **Sound** (press the speaker in the session's title bar): low wind, the mist breathing, ash ticking on roofs and distant tones, plus soft bells when you send a message and when a reply is done.
+- **It keeps the look**: while it is on, another mod's theme (such as momentum's) can't replace the mists. `/mistborn off` lets other themes through again, `/mistborn on` brings the night back, and `/mistborn status` says which.
+
+The backdrop, colors, message styles and sound show in the desktop and mobile apps; the terminal draws none of them. With reduced motion turned on, the scene holds still.
+
+### Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install mistborn-night --marketplace DaviRolim/claude-mods
+```
+
+Answer `y` to add the marketplace if you haven't yet, then pick a scope with Enter.
+
+From a shell:
+
+```bash
+claude plugin install mistborn-night --marketplace DaviRolim/claude-mods
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `DaviRolim/claude-mods` (skip this if it's already added), then Add plugin and pick mistborn-night.
+
+If you have momentum installed too, mistborn-night wins in every session where both are on. To keep momentum in some sessions, run `/mistborn off` there, or turn mistborn-night off in Plugins.

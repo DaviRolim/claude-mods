@@ -120,6 +120,7 @@ export const register: Register = on => {
   let cache: Cache | null = null
   let isScanning = false
   let applied = ''
+  let lastReason = ''
   let previous: Snapshot | null = null
   let rescan: (() => Promise<void>) | null = null
 
@@ -275,7 +276,14 @@ export const register: Register = on => {
         })
 
         if (!set.isDrawn) {
-          $.ui.log(`momentum: theme not drawn (${set.reason})`)
+          // Not drawn (another mod holds the look, or no client draws it): try again at the next scan, logging each reason once.
+          applied = ''
+          if (set.reason !== lastReason) {
+            lastReason = set.reason
+            $.ui.log(`momentum: theme not drawn (${set.reason})`)
+          }
+        } else {
+          lastReason = ''
         }
       } catch (error) {
         applied = ''

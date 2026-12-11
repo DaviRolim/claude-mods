@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ThemeColors } from 'claude-code'
 
-import type { Mood, Snapshot, Wins } from '../types'
+import type { BoardView, Mood, Presence, Snapshot, Wins } from '../types'
 import { makeColors } from './make-colors.js'
 import {
   bar,
@@ -20,12 +20,15 @@ import {
   TIERS,
 } from './momentum'
 import type { Activity, Chime, Chimed } from './momentum'
+import { ago, describe, loadBoard, publish, readLabels, rowsOf, waitingCount } from './presence'
+import type { Board } from './presence'
 import { addWins, emptyWins, FIX_WITHIN, isAhead, outcomeOf, winCount, winLines, winsOfDay, winToast } from './wins'
 import type { Added, BashRecord, Win } from './wins'
 
 const snapshot = atom({ plugin: 'momentum', key: 'snapshot' } as const, null, { shape: 'snap-1' })
 const isHidden = atom({ plugin: 'momentum', key: 'isHidden' } as const, false)
 const winsToday = atom({ plugin: 'momentum', key: 'wins' } as const, null as Wins | null)
+const board = atom({ plugin: 'momentum', key: 'board' } as const, null as BoardView | null)
 
 /** What the last scan learned about each transcript, kept across sessions. */
 type FileCache = { off: number; mtime: number; ts: number[] }
@@ -202,6 +205,75 @@ async function ring($: EngineInterface, chime: Chime): Promise<void> {
 type Toast = { text: string; timeoutMs: number; chime?: Chime }
 
 const MILESTONES = [10, 25, 50, 100, 150, 200, 300]
+
+const WAITING_PANE = 'waiting'
+/** How often each session re-reads the board, and says it is alive. */
+const BOARD_EVERY = 15_000
+const HEARTBEAT_EVERY = 60_000
+
+/** This session's line on the board, its id and transcript, and what the board last showed. */
+let mine: Presence | null = null
+let myId: string | null = null
+let transcript = ''
+let boardShown = ''
+
+/** Shows the board, redrawing only when it changed or a minute went by (for its "3m" times). */
+async function showBoard($: EngineInterface, sessions: Board, at: number): Promise<void> {
+  const shown = `${Math.floor(at / 60_000)}:${myId}:${JSON.stringify(sessions)}`
+  if (shown === boardShown) {
+    return
+  }
+  boardShown = shown
+  await update($, board, () => ({ sessions, me: myId, at }))
+}
+
+/** A `since` the next write fills in with its own time. */
+const SINCE_NOW = -1
+
+/** This session's board writes, one after another, so an older state never lands after a newer one. */
+let writes: Promise<void> = Promise.resolve()
+
+/**
+ * Writes this session's line as it stands when the write runs. With `withLabels` (the minute's
+ * heartbeat) it first reads the title and last prompt again, and follows a /clear to its new id.
+ */
+function sendLine($: EngineInterface, withLabels: boolean): Promise<void> {
+  const run = async () => {
+    if (mine === null) {
+      return
+    }
+    try {
+      const changes: Record<string, Presence | null> = {}
+      if (withLabels) {
+        const id = await $.session.id()
+        if (myId !== null && myId !== id) {
+          changes[myId] = null
+          transcript = (await $.session.info()).transcriptPath
+        }
+        myId = id
+        const labels = await readLabels($, transcript)
+        if (mine !== null) {
+          mine = { ...mine, title: labels.title ?? mine.title, lastPrompt: labels.lastPrompt ?? mine.lastPrompt }
+        }
+      }
+      const at = await $.clock.now()
+      if (mine === null || myId === null) {
+        return
+      }
+      mine = { ...mine, since: mine.since === SINCE_NOW ? at : mine.since, seenAt: at }
+      changes[myId] = mine
+      const written = await publish($, changes, at)
+      if (written !== null) {
+        await showBoard($, written, at)
+      }
+    } catch (error) {
+      $.ui.log(`momentum: the waiting board was not updated: ${String(error)}`, { to: 'debug' })
+    }
+  }
+  writes = writes.then(run, run)
+
+  return writes
+}
 
 export const register: Register = on => {
   let cache: Cache | null = null
@@ -496,7 +568,108 @@ export const register: Register = on => {
       void rescan?.()
     })
 
+    // The waiting board: say this session is here, then keep saying so and keep reading the others.
+    await $.command.register({ name: 'waiting', description: 'Show which Claude sessions are waiting on you' })
+    try {
+      const at = await $.clock.now()
+      const folder = e.cwd.split('/').filter(Boolean).at(-1) ?? '/'
+      myId = await $.session.id()
+      transcript = (await $.session.info()).transcriptPath
+      mine = { title: folder, folder, status: 'idle', since: at, seenAt: at }
+      await sendLine($, true)
+    } catch (error) {
+      $.ui.log(`momentum: the waiting board is off in this session: ${String(error)}`, { to: 'debug' })
+    }
+    $.clock.every(HEARTBEAT_EVERY, () => {
+      void sendLine($, true)
+    })
+    $.clock.every(BOARD_EVERY, async () => {
+      try {
+        const at = await $.clock.now()
+        await showBoard($, await loadBoard($, at), at)
+      } catch {
+        // The store was busy: the next read catches up.
+      }
+    })
+
     return next(e)
+  })
+
+  // Busy, waiting on a prompt, or idle: each change goes on the board at once.
+  on('session.state', async ($, e, next) => {
+    // Taken at once, so the write that follows, whenever it runs, carries the newest state.
+    if (mine !== null && (e.status !== mine.status || e.waitingFor !== mine.waitingFor)) {
+      // `since` is stamped by the write, which runs right after: nothing awaited before this line.
+      mine = { ...mine, status: e.status, waitingFor: e.waitingFor, since: SINCE_NOW }
+      await sendLine($, false)
+    }
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    if (mine !== null) {
+      try {
+        await publish($, { [e.sessionId]: null }, await $.clock.now())
+      } catch {
+        // Its line ages off the board in three minutes anyway.
+      }
+      // A /clear goes on in this process under a new id, which the next heartbeat writes.
+      if (e.reason !== 'clear') {
+        mine = null
+      }
+    }
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'waiting' }, async $ => {
+    const { isPlaced } = await $.ui.open({ id: WAITING_PANE, title: 'Waiting on you' })
+
+    return { text: isPlaced ? 'Opened the waiting pane.' : 'The waiting pane is open, but nothing here draws panes.' }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: WAITING_PANE }, async ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    const view = await read($, board)
+    const rows = rowsOf(view?.sessions ?? {})
+    const at = view?.at ?? 0
+    const blocked = rows.filter(row => row.status === 'waiting').length
+
+    if (e.props.placement === 'widget') {
+      return <Text bold={blocked > 0}>{blocked > 0 ? `🔴 ${blocked} waiting on you` : '✓ nothing waiting'}</Text>
+    }
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text dimColor>
+          {blocked === 0 ? 'Nothing is blocked on you.' : `${blocked} ${blocked === 1 ? 'session is' : 'sessions are'} blocked on you.`}{' '}
+          Updated every 15 seconds.
+        </Text>
+        {rows.map(row => {
+          const { icon, text } = describe(row)
+          const isMe = row.id === view?.me
+
+          return (
+            <Box key={row.id} flexDirection="column">
+              <Text bold={row.status === 'waiting'} dimColor={row.status === 'busy'}>
+                {icon} {row.title}
+                {isMe ? ' (this session)' : ''}
+              </Text>
+              <Text dimColor>
+                {'   '}
+                {text} · {ago(at - row.since)} · {row.folder}
+              </Text>
+              {row.lastPrompt === undefined ? null : (
+                <Text dimColor>
+                  {'   '}“{row.lastPrompt}”
+                </Text>
+              )}
+            </Box>
+          )
+        })}
+      </Box>
+    )
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -613,6 +786,8 @@ export const register: Register = on => {
     }
     const { Box, Button, Text } = $.ui.resolve(e)
     const wins = await read($, winsToday)
+    const view = await read($, board)
+    const blocked = view === null ? 0 : waitingCount(view.sessions, view.me)
     const tier = tierOf(now.tier)
     const accent = paletteInputs(now.visualTier, now.mood).roles.accent
     const { next: ahead, into, span } = progress(now)
@@ -642,6 +817,11 @@ export const register: Register = on => {
         {wins !== null && winCount(wins) > 0 ? (
           <Text color={accent}>
             · 🏆 {winCount(wins)}
+          </Text>
+        ) : null}
+        {blocked > 0 ? (
+          <Text color={accent} bold>
+            · 🔴 {blocked} waiting (/waiting)
           </Text>
         ) : null}
         <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />

@@ -19,6 +19,16 @@ Colors and the backdrop draw in the desktop and mobile apps; the terminal gets t
 
 With several sessions open, one of them scans the transcripts each minute and the others share its result. Between full sweeps every 10 minutes, it only looks in folders that changed today.
 
+### Waiting on you
+
+`/waiting` opens a pane listing every open Claude Code session on this machine, blocked ones first:
+
+- 🔴 **waiting on you**: a permission prompt, a question, or a dialog, with how long it has waited
+- 🟡 **your turn**: finished, waiting for your next message
+- ▶ **working**
+
+Each row shows the session's title, its folder and the last thing you asked it. Each session reports its own state the moment it changes, and the pane re-reads the board every 15 seconds. When another session is blocked, the band above the prompt shows `🔴 1 waiting` in every session, so you notice without opening the pane. A closed session drops off within three minutes.
+
 ### Install
 
 At the prompt of a terminal session:

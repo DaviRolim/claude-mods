@@ -33,8 +33,26 @@ export type Wins = {
   badges: string[]
 }
 
+/** One open session as it reported itself, on the board every session shares. */
+export type Presence = {
+  title: string
+  folder: string
+  status: 'busy' | 'waiting' | 'idle'
+  /** What it waits on, while `status` is `waiting`: a permission prompt, input needed, a dialog. */
+  waitingFor?: string
+  /** The last thing asked of it, cut short. */
+  lastPrompt?: string
+  /** When `status` last changed. */
+  since: number
+  /** Its last heartbeat; a session silent for three minutes has closed. */
+  seenAt: number
+}
+
+/** The board as this session last read it, and when. */
+export type BoardView = { sessions: Record<string, Presence>; me: string | null; at: number }
+
 declare module 'claude-code' {
   interface PluginState {
-    momentum: { snapshot: Shaped<Snapshot | null>; isHidden: boolean; wins: Wins | null }
+    momentum: { snapshot: Shaped<Snapshot | null>; isHidden: boolean; wins: Wins | null; board: BoardView | null }
   }
 }

@@ -1,0 +1,11 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "DaviRolim" },
+  "plugins": [
+    {
+      "name": "momentum",
+      "source": "./momentum",
+      "description": "A theme that levels up with your Claude activity today and cools down when you go idle."
+    }
+  ]
+}
